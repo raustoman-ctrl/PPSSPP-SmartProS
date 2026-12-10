@@ -6,7 +6,7 @@ Experimental native ARM64 builds for TrimUI Smart Pro S and original Smart Pro.
 
 | Device | Status | Executable |
 | --- | --- | --- |
-| Smart Pro S | Game launch, firmware transfer and XMB/UMD playback confirmed; see shared-memory fix | PPSSPPSDL_SmartProS |
+| Smart Pro S | Game launch, firmware transfer and XMB/UMD playback confirmed; shared-memory workaround verified after reboot | PPSSPPSDL_SmartProS |
 | Smart Pro | Compiles, but does not launch in initial hardware testing | PPSSPPSDL_TrimUI |
 
 ## Installation
@@ -45,14 +45,11 @@ Run the mount command with root privileges. Only increase the limit if it is bel
 
 ### Persistent launcher workaround
 
-Back up `spruce/scripts/emu/lib/ppsspp_functions.sh` on the SD card. Immediately after the line `run_ppsspp() {`, insert the following (once only):
+Back up `spruce/scripts/emu/lib/ppsspp_functions.sh` on the SD card. Immediately after the line `run_ppsspp() {`, insert the following (once only). This is the version confirmed on the affected Smart Pro S after reboot on December 10, 2026:
 
 ```sh
     if [ "$PLATFORM" = "SmartProS" ]; then
-        shm_kb="$(df -k /dev/shm | awk 'END {print $2}')"
-        if [ -n "$shm_kb" ] && [ "$shm_kb" -lt 262144 ] 2>/dev/null; then
-            mount -o remount,size=256M /dev/shm || echo "PPSSPP: failed to increase /dev/shm" >&2
-        fi
+        mount -o remount,size=256M /dev/shm
     fi
 ```
 
@@ -62,7 +59,7 @@ Check shell syntax over SSH:
 sh -n /mnt/SDCARD/spruce/scripts/emu/lib/ppsspp_functions.sh
 ```
 
-The launcher should now increase shared memory on each PPSSPP launch when necessary, including direct game launches. This guarded persistent variant has not yet been confirmed after reboot on hardware. A future spruceOS update may overwrite the script; reapply if needed. Restore your backup to undo the change. The tested temporary remount remains available.
+The launcher sets the shared-memory limit to 256 MiB at each PPSSPP launch, including direct game launches. **The persistent workaround was confirmed successful after reboot on the affected Smart Pro S.** Apply this version only on an installation with a lower shared-memory limit; do not reduce an already larger limit. A future spruceOS update may overwrite the script; reapply if needed. Restore your backup to undo the change. The tested temporary remount remains available.
 
 Do not reinstall firmware or delete NAND solely because of this crash. If the fix does not help, capture a fresh emulator log and report the crash.
 
