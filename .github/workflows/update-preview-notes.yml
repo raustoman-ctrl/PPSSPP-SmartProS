@@ -43,7 +43,7 @@ jobs:
           mount -o remount,size=256M /dev/shm
           ```
           
-          This temporary fix resets after reboot. See the [README](https://github.com/raustoman-ctrl/PPSSPP-SmartProS#smart-pro-s-xmb--umd-video-crash-on-spruceos-470) for a guarded persistent launcher workaround, firmware transfer instructions and limitations. The persistent variant still needs a reboot test. The reason the affected installation had a 64 MiB limit is not established.
+          This temporary fix resets after reboot. See the [README](https://github.com/raustoman-ctrl/PPSSPP-SmartProS#smart-pro-s-xmb--umd-video-crash-on-spruceos-470) for the persistent launcher workaround, firmware transfer instructions and limitations. The launcher workaround was confirmed successful after reboot on the affected Smart Pro S on December 10, 2026. The reason the affected installation had a 64 MiB limit is not established.
           
           The existing download assets are unchanged.
           
