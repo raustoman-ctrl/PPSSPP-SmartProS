@@ -2,6 +2,12 @@
 
 Experimental native ARM64 builds for TrimUI Smart Pro S and original Smart Pro.
 
+## Why this project exists
+
+I started this project so owners of the TrimUI Smart Pro and Smart Pro S can enjoy the latest PPSSPP releases on their handhelds without being limited to older emulator builds. One of my main goals is to bring the original PSP experience to these devices, including the XMB and the ability to watch UMD movies, not just play PSP games.
+
+I want to make these features accessible to the handheld community and share the progress as compatibility improves.
+
 [Download Preview 1](https://github.com/raustoman-ctrl/PPSSPP-SmartProS/releases/tag/v2.0-spruce-preview.1)
 
 | Device | Status | Executable |
