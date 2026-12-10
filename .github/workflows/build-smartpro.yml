@@ -1,0 +1,120 @@
+name: PPSSPP 2.0 for Smart Pro
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-smartpro.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out official SpruceOS build infrastructure
+        uses: actions/checkout@v5
+        with:
+          repository: spruceUI/PPSSPP-spruce
+          ref: main
+          persist-credentials: false
+
+      - name: Record build source
+        run: git rev-parse HEAD
+
+      - name: Download official Smart Pro SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p toolchains/smartpro
+          gh release download sdk-toolchains \
+            --repo spruceUI/PPSSPP-spruce \
+            --pattern aarch64-linux-gnu-7.5.0-linaro.tgz \
+            --pattern SDK_usr_tg5040_a133p.tgz \
+            --dir toolchains/smartpro
+
+      - name: Adapt SpruceOS builder for SDL3
+        run: |
+          # SDL3 uses a different API from the SDK's SDL2. Cross-compile it into the vendor sysroot.
+          cat >> Dockerfile.pvr <<'EOF'
+
+          RUN git clone --depth 1 --branch release-3.4.22 https://github.com/libsdl-org/SDL.git /tmp/sdl3 && \
+              sed '/CMAKE_INTERPROCEDURAL_OPTIMIZATION/d' /tmp/pvr-toolchain.cmake > /tmp/sdl3-toolchain.cmake && \
+              cmake -S /tmp/sdl3 -B /tmp/sdl3-build \
+                -DCMAKE_TOOLCHAIN_FILE=/tmp/sdl3-toolchain.cmake \
+                -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+                -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_INSTALL=ON -DSDL_INSTALL_CPACK=OFF \
+                -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_KMSDRM=ON -DSDL_UNIX_CONSOLE_BUILD=ON \
+                -DSDL_OPENGL=OFF -DSDL_OPENGLES=ON -DSDL_VULKAN=ON \
+                -DSDL_ALSA=ON -DSDL_PULSEAUDIO=OFF -DSDL_PIPEWIRE=OFF -DSDL_JACK=OFF \
+                -DSDL_RPI=OFF -DSDL_ROCKCHIP=OFF -DSDL_HIDAPI_LIBUSB=OFF && \
+              cmake --build /tmp/sdl3-build -j4 && \
+              DESTDIR=/opt/sysroot cmake --install /tmp/sdl3-build && \
+              test -f /opt/sysroot/usr/lib/cmake/SDL3/SDL3Config.cmake && \
+              test -f /opt/sysroot/usr/lib/libSDL3.a && \
+              rm -rf /tmp/sdl3 /tmp/sdl3-build
+          EOF
+
+          # PPSSPP already has a font-atlas fallback for builds without SDL3_ttf.
+          # Temporarily use that fallback on this handheld rather than link host libraries.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build-pvr.sh")
+          s = p.read_text()
+          anchor = "cd ppsspp\n"
+          assert anchor in s
+          patch = """python3 - <<'PATCH'
+          from pathlib import Path
+          p = Path("CMakeLists.txt")
+          s = p.read_text()
+          old = "if(SDL_LIB_TARGET AND NOT USE_LIBNX AND NOT MACOSX)"
+          assert old in s
+          p.write_text(s.replace(old, "if(FALSE) # Experimental PVR font-atlas fallback", 1))
+          PATCH
+          """
+          p.write_text(s.replace(anchor, anchor + "\n" + patch, 1))
+          PY
+          sed -i 's/SDL_CONTROLLER_BUTTON_GUIDE/SDL_GAMEPAD_BUTTON_GUIDE/g' patches/common/remap-pause-menu.py
+          # SDL3 replaces SDL_ShowCursor(SDL_DISABLE) with SDL_HideCursor().
+          sed -i 's/SDL_ShowCursor(SDL_DISABLE)/SDL_HideCursor()/g' patches/common/hide-cursor.py
+          # Retain PVR null-pointer and opaque-framebuffer patches. Port the GL resolver to SDL3.
+          sed -i 's|SDL2/SDL.h|SDL3/SDL.h|g' patches/pvr/gl3stub-use-sdl-proc.py
+          # PPSSPP 2.0 replaced the old SDL Vulkan context with a new window-description path.
+          rm -f patches/pvr/vulkan-display-fallback.py
+          # These SDL2-specific signal hooks need a separate port to the SDL3 event loop.
+          rm -f patches/common/sigusr1-save-and-quit.py patches/common/sigusr2-toggle-pause-menu.py patches/common/fullscreen.py
+
+      - name: Build cross-compiler image
+        run: docker build -f Dockerfile.pvr -t ppsspp-pvr-builder .
+
+      - name: Compile PPSSPP v2.0
+        run: |
+          mkdir -p output ccache
+          docker run --rm \
+            -e PPSSPP_VERSION=v2.0 \
+            -v "$PWD/output:/output" \
+            -v "$PWD/ccache:/ccache" \
+            ppsspp-pvr-builder
+
+      - name: Verify and package
+        run: |
+          test -s output/PPSSPPSDL_TrimUI
+          test -d output/assets
+          file output/PPSSPPSDL_TrimUI
+          readelf -h output/PPSSPPSDL_TrimUI
+          readelf -h output/PPSSPPSDL_TrimUI | grep -q AArch64
+          sudo chmod -R a+rX output
+          mkdir -p package
+          tar -C output -czf package/PPSSPP-2.0-SmartPro.tar.gz PPSSPPSDL_TrimUI assets
+          (cd package && sha256sum PPSSPP-2.0-SmartPro.tar.gz > SHA256SUMS)
+
+      - name: Upload compiled emulator and assets
+        uses: actions/upload-artifact@v6
+        with:
+          name: PPSSPP-2.0-SmartPro
+          path: package/
+          if-no-files-found: error
+          retention-days: 30
