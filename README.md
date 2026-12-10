@@ -12,20 +12,22 @@ I want to make these features accessible to the handheld community and share the
 
 | Device | Status | Executable |
 | --- | --- | --- |
-| Smart Pro S | OpenGL ES, games, audio, XMB and UMD playback confirmed; shared-memory workaround verified after reboot; Vulkan not working | PPSSPPSDL_SmartProS |
+| Smart Pro S | Vulkan and OpenGL ES available as separate builds; games, controls, audio, XMB, UMD playback and reboot tested on Vulkan | PPSSPPSDL_SmartProS |
 | Smart Pro | Vulkan, menu, audio, XMB and UMD playback confirmed with Build #3; OpenGL not supported in this build | PPSSPPSDL_TrimUI |
 
 ## Installation
 
 Back up Emu/PSP and your PSP saves/configuration on the microSD card. Download the ZIP for your exact model, extract it and the enclosed tar.gz, and replace the corresponding executable and assets in Emu/PSP. Restore the backup if launch fails.
 
-Preview 2 includes an optional `apply-preview-settings.sh` script. Copy it to the SD card root and, with PPSSPP closed, run as root over SSH:
+Preview 3 includes an optional `apply-preview-settings.sh` script. Copy it to the SD card root and, with PPSSPP closed, run as root over SSH:
 
 ```sh
 # Original Smart Pro
-sh /mnt/SDCARD/apply-preview-settings.sh SmartPro
-# OR Smart Pro S
-sh /mnt/SDCARD/apply-preview-settings.sh SmartProS
+sh /mnt/SDCARD/apply-preview-settings.sh SmartPro vulkan
+# OR Smart Pro S Vulkan
+sh /mnt/SDCARD/apply-preview-settings.sh SmartProS vulkan
+# OR Smart Pro S OpenGL alternative
+sh /mnt/SDCARD/apply-preview-settings.sh SmartProS opengl
 ```
 
 The script backs up and updates the selected model's default and existing live configuration, and adds a shared-memory hook unless an earlier workaround is present. Restore the original app launcher if you used a diagnostic launcher. The new installer script is not yet hardware-tested; manual steps below remain available. It does not change saves, firmware, controller mappings or other models' configurations.
@@ -36,7 +38,7 @@ The following settings significantly improved UMD playback on the original Smart
 
 | Setting | Value |
 | --- | --- |
-| Backend | Vulkan (Smart Pro), OpenGL ES (Smart Pro S) |
+| Backend | Vulkan (both models); separate OpenGL ES alternative for Smart Pro S |
 | PSP system clock speed | Auto (0 MHz) |
 | Rendering resolution | 1x PSP |
 | Frame skipping / Auto FrameSkip | Off |
@@ -45,7 +47,7 @@ The following settings significantly improved UMD playback on the original Smart
 | Render duplicate frames | On |
 | Skip buffer effects | Off |
 
-The original Smart Pro startup freeze was resolved in Build #3 by supplying a 60 Hz display refresh rate to SDL3's offscreen video driver and guarding PPSSPP's refresh-rate calculations. The direct Vulkan display path is retained. See [the successful build](https://github.com/raustoman-ctrl/PPSSPP-SmartProS/actions/runs/48631835154).
+The original Smart Pro startup freeze was resolved in Build #3 by supplying a 60 Hz display refresh rate to SDL3's offscreen video driver and guarding PPSSPP's refresh-rate calculations. The direct Vulkan display path is retained and has also been successfully tested on the Smart Pro S, including gameplay, controls, audio, UMD playback and launch after reboot. The Vulkan builds force their backend; the S OpenGL alternative requires swapping the executable, not just changing the settings. See [the successful build](https://github.com/raustoman-ctrl/PPSSPP-SmartProS/actions/runs/48631835154).
 
 ## PSP firmware 6.61 and UMD Video
 
@@ -101,7 +103,7 @@ Check shell syntax over SSH:
 sh -n /mnt/SDCARD/spruce/scripts/emu/lib/ppsspp_functions.sh
 ```
 
-For the original Smart Pro, use `SmartPro` in place of `SmartProS` and `/tmp/shm` in place of `/dev/shm`. The original model's persistent hook has not yet been confirmed after reboot. The optional Preview 2 setup script adds a guarded hook for both models and avoids shrinking an already larger limit.
+For the original Smart Pro, use `SmartPro` in place of `SmartProS` and `/tmp/shm` in place of `/dev/shm`. The original model's persistent hook has not yet been confirmed after reboot. The optional Preview 3 setup script adds a guarded hook for both models and avoids shrinking an already larger limit.
 
 The launcher sets the shared-memory limit to 256 MiB at each PPSSPP launch, including direct game launches. **The persistent workaround was confirmed successful after reboot on the affected Smart Pro S.** Apply this version only on an installation with a lower shared-memory limit; do not reduce an already larger limit. A future spruceOS update may overwrite the script; reapply if needed. Restore your backup to undo the change. The tested temporary remount remains available.
 
@@ -109,7 +111,7 @@ Do not reinstall firmware or delete NAND solely because of this crash. If the fi
 
 ## Known limitations
 
-Experimental third-party port, not an official spruceOS or PPSSPP release. Vulkan on Smart Pro S and OpenGL on the original Smart Pro remain development targets. Original Smart Pro game compatibility is not comprehensively tested. SDL2-specific save-and-quit/pause signal hooks are not yet ported; back up saves and exit using the emulator's normal controls. SDL3 3.4.22 uses the font-atlas fallback instead of SDL3_ttf.
+Experimental third-party port, not an official spruceOS or PPSSPP release. OpenGL on the original Smart Pro remains a development target. Both models have working Vulkan builds. Original Smart Pro game compatibility is not comprehensively tested. SDL2-specific save-and-quit/pause signal hooks are not yet ported; back up saves and exit using the emulator's normal controls. SDL3 3.4.22 uses the font-atlas fallback instead of SDL3_ttf.
 
 ## Build sources
 
