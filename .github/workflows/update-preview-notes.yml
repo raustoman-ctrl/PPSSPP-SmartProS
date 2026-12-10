@@ -1,0 +1,66 @@
+name: Update Preview 1 release notes
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/update-preview-notes.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  notes:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Update notes only (preserve assets)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          Experimental native ARM64 PPSSPP v2.0 builds for spruceOS on TrimUI handhelds.
+          
+          | Device | Download | Status |
+          | --- | --- | --- |
+          | TrimUI Smart Pro S (A523 / Mali-G57) | PPSSPP-2.0-SmartProS.zip | Game launch, XMB and UMD Video confirmed on hardware with shared-memory workaround |
+          | Original TrimUI Smart Pro (A133P / PowerVR GE8300) | PPSSPP-2.0-SmartPro.zip | Compiles; fails to launch in initial hardware testing |
+          
+          ### Installation
+          1. Shut down the handheld and back up the entire Emu/PSP folder on the microSD card, as well as your PSP saves and configuration.
+          2. Download the ZIP for your exact model. Extract the ZIP and the enclosed tar.gz.
+          3. In Emu/PSP, replace PPSSPPSDL_SmartProS (S model) or PPSSPPSDL_TrimUI (original model), and replace the assets folder with the corresponding new assets.
+          4. Launch a PSP game. If it fails, restore the backed-up emulator and assets.
+          
+          ### Smart Pro S: spruceOS 4.7.0 XMB / UMD Video crash (confirmed fix)
+          
+          On December 10, 2026, hardware testing confirmed that raising the 64 MiB shared-memory limit to 256 MiB resolved a native SIGBUS during XMB startup. No new emulator build or NAND replacement was required.
+          
+          From an administrative SSH shell, if the current limit is below 256 MiB:
+          
+          ```sh
+          df -h /dev/shm
+          mount -o remount,size=256M /dev/shm
+          ```
+          
+          This temporary fix resets after reboot. See the [README](https://github.com/raustoman-ctrl/PPSSPP-SmartProS#smart-pro-s-xmb--umd-video-crash-on-spruceos-470) for a guarded persistent launcher workaround, firmware transfer instructions and limitations. The persistent variant still needs a reboot test. The reason the affected installation had a 64 MiB limit is not established.
+          
+          The existing download assets are unchanged.
+          
+          ### Known limitations
+          - Experimental third-party port, not an official spruceOS or PPSSPP release.
+          - Original Smart Pro does not launch in initial hardware testing; its graphics backend needs further work.
+          - SDL2-specific signal hooks for automatic save-and-quit and pause are not yet ported to SDL3. Back up saves; use normal in-emulator saving and exit.
+          - Native firmware installation failed in initial testing; copying the NAND from Windows PPSSPP 2.0 with official firmware 6.61 works on Smart Pro S.
+          - Uses SDL3 3.4.22 and a built-in font-atlas fallback rather than SDL3_ttf.
+          - Includes SHA256 checksums for archive integrity.
+          
+          ### Source and licenses
+          PPSSPP v2.0: https://github.com/hrydgard/ppsspp/tree/v2.0 (GPL-2.0-or-later).
+          spruceOS build infrastructure and patches: https://github.com/spruceUI/PPSSPP-spruce.
+          SDL3: https://github.com/libsdl-org/SDL/tree/release-3.4.22 (zlib license).
+          Build adaptations are in this repository's build-ppsspp.yml and build-smartpro.yml workflows.
+          Original build logs: https://github.com/raustoman-ctrl/PPSSPP-SmartProS/actions/runs/48591150932 and https://github.com/raustoman-ctrl/PPSSPP-SmartProS/actions/runs/48601658386.
+          EOF
+          gh release edit v2.0-spruce-preview.1 --repo "$GITHUB_REPOSITORY" --notes-file notes.md --prerelease
+          gh release view v2.0-spruce-preview.1 --repo "$GITHUB_REPOSITORY" --json url,isPrerelease,assets
