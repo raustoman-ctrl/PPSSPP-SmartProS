@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Check out official SpruceOS build infrastructure
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: spruceUI/PPSSPP-spruce
           ref: main
@@ -34,6 +34,49 @@ jobs:
             --repo spruceUI/PPSSPP-spruce \
             --pattern sdk_tg5050_linux_v1.0.0.tgz \
             --dir toolchains/smartpro_s
+
+      - name: Adapt SpruceOS builder for SDL3
+        run: |
+          # SDL3 uses a different API from the SDK's SDL2. Cross-compile it into the vendor sysroot.
+          cat >> Dockerfile.tsps <<'EOF'
+
+          RUN git clone --depth 1 --branch release-3.4.22 https://github.com/libsdl-org/SDL.git /tmp/sdl3 && \
+              sed '/CMAKE_INTERPROCEDURAL_OPTIMIZATION/d' /tmp/tsps-toolchain.cmake > /tmp/sdl3-toolchain.cmake && \
+              cmake -S /tmp/sdl3 -B /tmp/sdl3-build \
+                -DCMAKE_TOOLCHAIN_FILE=/tmp/sdl3-toolchain.cmake \
+                -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+                -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF \
+                -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_KMSDRM=ON \
+                -DSDL_OPENGL=OFF -DSDL_OPENGLES=ON -DSDL_VULKAN=ON \
+                -DSDL_ALSA=ON -DSDL_PULSEAUDIO=OFF -DSDL_PIPEWIRE=OFF -DSDL_JACK=OFF \
+                -DSDL_RPI=OFF -DSDL_ROCKCHIP=OFF -DSDL_HIDAPI_LIBUSB=OFF && \
+              cmake --build /tmp/sdl3-build -j4 && \
+              DESTDIR=/opt/tsps-sdk/aarch64-buildroot-linux-gnu/sysroot cmake --install /tmp/sdl3-build && \
+              rm -rf /tmp/sdl3 /tmp/sdl3-build
+          EOF
+
+          # PPSSPP already has a font-atlas fallback for builds without SDL3_ttf.
+          # Temporarily use that fallback on this handheld rather than link host libraries.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build-tsps.sh")
+          s = p.read_text()
+          anchor = "cd ppsspp\n"
+          assert anchor in s
+          patch = """python3 - <<'PATCH'
+          from pathlib import Path
+          p = Path("CMakeLists.txt")
+          s = p.read_text()
+          old = "if(SDL_LIB_TARGET AND NOT USE_LIBNX AND NOT MACOSX)"
+          assert old in s
+          p.write_text(s.replace(old, "if(FALSE) # Experimental TSPS font-atlas fallback", 1))
+          PATCH
+          """
+          p.write_text(s.replace(anchor, anchor + "\n" + patch, 1))
+          PY
+          sed -i 's/SDL_CONTROLLER_BUTTON_GUIDE/SDL_GAMEPAD_BUTTON_GUIDE/g' patches/common/remap-pause-menu.py
+          # These SDL2-specific signal hooks need a separate port to the SDL3 event loop.
+          rm -f patches/common/sigusr1-save-and-quit.py patches/common/sigusr2-toggle-pause-menu.py patches/common/fullscreen.py
 
       - name: Build cross-compiler image
         run: docker build -f Dockerfile.tsps -t ppsspp-tsps-builder .
@@ -60,7 +103,7 @@ jobs:
           (cd package && sha256sum PPSSPP-2.0-SmartProS.tar.gz > SHA256SUMS)
 
       - name: Upload compiled emulator and assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: PPSSPP-2.0-SmartProS
           path: package/
