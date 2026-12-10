@@ -1,0 +1,68 @@
+name: PPSSPP 2.0 for Smart Pro S
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-ppsspp.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out official SpruceOS build infrastructure
+        uses: actions/checkout@v4
+        with:
+          repository: spruceUI/PPSSPP-spruce
+          ref: main
+          persist-credentials: false
+
+      - name: Record build source
+        run: git rev-parse HEAD
+
+      - name: Download official Smart Pro S SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p toolchains/smartpro_s
+          gh release download sdk-toolchains \
+            --repo spruceUI/PPSSPP-spruce \
+            --pattern sdk_tg5050_linux_v1.0.0.tgz \
+            --dir toolchains/smartpro_s
+
+      - name: Build cross-compiler image
+        run: docker build -f Dockerfile.tsps -t ppsspp-tsps-builder .
+
+      - name: Compile PPSSPP v2.0
+        run: |
+          mkdir -p output ccache
+          docker run --rm \
+            -e PPSSPP_VERSION=v2.0 \
+            -v "$PWD/output:/output" \
+            -v "$PWD/ccache:/ccache" \
+            ppsspp-tsps-builder
+
+      - name: Verify and package
+        run: |
+          test -s output/PPSSPPSDL_SmartProS
+          test -d output/assets
+          file output/PPSSPPSDL_SmartProS
+          readelf -h output/PPSSPPSDL_SmartProS
+          readelf -h output/PPSSPPSDL_SmartProS | grep -q AArch64
+          sudo chmod -R a+rX output
+          mkdir -p package
+          tar -C output -czf package/PPSSPP-2.0-SmartProS.tar.gz PPSSPPSDL_SmartProS assets
+          (cd package && sha256sum PPSSPP-2.0-SmartProS.tar.gz > SHA256SUMS)
+
+      - name: Upload compiled emulator and assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: PPSSPP-2.0-SmartProS
+          path: package/
+          if-no-files-found: error
+          retention-days: 30
