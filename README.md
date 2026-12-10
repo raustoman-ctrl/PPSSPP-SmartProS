@@ -8,16 +8,44 @@ I started this project so owners of the TrimUI Smart Pro and Smart Pro S can enj
 
 I want to make these features accessible to the handheld community and share the progress as compatibility improves. Hopefully, the spruceOS developers will be able to integrate updated PPSSPP builds and UMD Video support into future spruceOS releases, making these separate builds unnecessary. Until then, this project aims to bridge that gap and contribute to the community.
 
-[Download Preview 1](https://github.com/raustoman-ctrl/PPSSPP-SmartProS/releases/tag/v2.0-spruce-preview.1)
+[Downloads and release notes](https://github.com/raustoman-ctrl/PPSSPP-SmartProS/releases)
 
 | Device | Status | Executable |
 | --- | --- | --- |
-| Smart Pro S | Game launch, firmware transfer and XMB/UMD playback confirmed; shared-memory workaround verified after reboot | PPSSPPSDL_SmartProS |
-| Smart Pro | Compiles, but does not launch in initial hardware testing | PPSSPPSDL_TrimUI |
+| Smart Pro S | OpenGL ES, games, audio, XMB and UMD playback confirmed; shared-memory workaround verified after reboot; Vulkan not working | PPSSPPSDL_SmartProS |
+| Smart Pro | Vulkan, menu, audio, XMB and UMD playback confirmed with Build #3; OpenGL not supported in this build | PPSSPPSDL_TrimUI |
 
 ## Installation
 
 Back up Emu/PSP and your PSP saves/configuration on the microSD card. Download the ZIP for your exact model, extract it and the enclosed tar.gz, and replace the corresponding executable and assets in Emu/PSP. Restore the backup if launch fails.
+
+Preview 2 includes an optional `apply-preview-settings.sh` script. Copy it to the SD card root and, with PPSSPP closed, run as root over SSH:
+
+```sh
+# Original Smart Pro
+sh /mnt/SDCARD/apply-preview-settings.sh SmartPro
+# OR Smart Pro S
+sh /mnt/SDCARD/apply-preview-settings.sh SmartProS
+```
+
+The script backs up and updates the selected model's default and existing live configuration, and adds a shared-memory hook unless an earlier workaround is present. Restore the original app launcher if you used a diagnostic launcher. The new installer script is not yet hardware-tested; manual steps below remain available. It does not change saves, firmware, controller mappings or other models' configurations.
+
+### Recommended UMD movie settings
+
+The following settings significantly improved UMD playback on the original Smart Pro. They are a suggested starting point for the S, not a universal game performance profile.
+
+| Setting | Value |
+| --- | --- |
+| Backend | Vulkan (Smart Pro), OpenGL ES (Smart Pro S) |
+| PSP system clock speed | Auto (0 MHz) |
+| Rendering resolution | 1x PSP |
+| Frame skipping / Auto FrameSkip | Off |
+| VSync | On, if exposed |
+| Low latency display | Off, if exposed |
+| Render duplicate frames | On |
+| Skip buffer effects | Off |
+
+The original Smart Pro startup freeze was resolved in Build #3 by supplying a 60 Hz display refresh rate to SDL3's offscreen video driver and guarding PPSSPP's refresh-rate calculations. The direct Vulkan display path is retained. See [the successful build](https://github.com/raustoman-ctrl/PPSSPP-SmartProS/actions/runs/48631835154).
 
 ## PSP firmware 6.61 and UMD Video
 
@@ -29,11 +57,13 @@ The handheld's native EBOOT.PBP installation did not work in initial Smart Pro S
 4. Start PPSSPP and launch the XMB from Settings > System > PSP firmware (XMB).
 5. For UMD Video, open the pause menu, choose Insert UMD, select your UMD Video image and play it from the XMB Video column. Upstream PPSSPP also supports directly launching UMD Video images.
 
-Firmware is not bundled. Obtain it yourself using the official [PPSSPP firmware/XMB guide](https://www.ppsspp.org/docs/getting-started/how-to-run-the-xmb/). See the [UMD Video guide](https://www.ppsspp.org/docs/reference/umd-video/) for playback details. The NAND transfer is verified on the Smart Pro S; original Smart Pro does not launch in initial hardware testing; broader UMD compatibility remains unverified.
+Firmware is not bundled. Obtain it yourself using the official [PPSSPP firmware/XMB guide](https://www.ppsspp.org/docs/getting-started/how-to-run-the-xmb/). See the [UMD Video guide](https://www.ppsspp.org/docs/reference/umd-video/) for playback details. XMB and UMD playback have been confirmed on both models; the original Smart Pro requires Build #3 or later and the shared-memory fix. Broader UMD compatibility remains unverified.
 
-## Smart Pro S: XMB / UMD Video crash on spruceOS 4.7.0
+## Both models: XMB / UMD Video crash on spruceOS 4.7.0
 
 **Confirmed fix (December 10, 2026):** After updating spruceOS, PPSSPP 2.0 still opened and recognized installed firmware 6.61, but launching the XMB or a UMD Video returned to the frontend. The launcher recorded a native Linux bus error (SIGBUS) during firmware module loading. On the affected Smart Pro S, `/dev/shm` was limited to 64 MiB. Raising it to 256 MiB restored XMB and UMD Video operation on hardware, without changing the executable or NAND.
+
+The original Smart Pro subsequently exhibited the same SIGBUS during firmware boot. Remounting `/tmp/shm` at 256 MiB also restored XMB operation on hardware. This temporary fix is confirmed on both devices.
 
 PPSSPP uses POSIX shared-memory mappings for PSP memory ([upstream source](https://github.com/hrydgard/ppsspp/blob/v2.0/Common/MemArenaPosix.cpp)). A tmpfs capacity limit can cause SIGBUS when a mapped page cannot be backed. The reason the affected installation had a 64 MiB limit has not been established.
 
@@ -42,9 +72,15 @@ PPSSPP uses POSIX shared-memory mappings for PSP memory ([upstream source](https
 Enable SSH in spruceOS and connect as the administrative user. From the handheld shell:
 
 ```sh
+# Smart Pro S
 df -h /dev/shm
 mount -o remount,size=256M /dev/shm
 df -h /dev/shm
+
+# Original Smart Pro (instead)
+df -h /tmp/shm
+mount -o remount,size=256M /tmp/shm
+df -h /tmp/shm
 ```
 
 Run the mount command with root privileges. Only increase the limit if it is below 256 MiB. This is a maximum capacity, not an immediate 256 MiB RAM allocation. Test XMB and UMD Video before rebooting; the remount is temporary.
@@ -65,13 +101,15 @@ Check shell syntax over SSH:
 sh -n /mnt/SDCARD/spruce/scripts/emu/lib/ppsspp_functions.sh
 ```
 
+For the original Smart Pro, use `SmartPro` in place of `SmartProS` and `/tmp/shm` in place of `/dev/shm`. The original model's persistent hook has not yet been confirmed after reboot. The optional Preview 2 setup script adds a guarded hook for both models and avoids shrinking an already larger limit.
+
 The launcher sets the shared-memory limit to 256 MiB at each PPSSPP launch, including direct game launches. **The persistent workaround was confirmed successful after reboot on the affected Smart Pro S.** Apply this version only on an installation with a lower shared-memory limit; do not reduce an already larger limit. A future spruceOS update may overwrite the script; reapply if needed. Restore your backup to undo the change. The tested temporary remount remains available.
 
 Do not reinstall firmware or delete NAND solely because of this crash. If the fix does not help, capture a fresh emulator log and report the crash.
 
 ## Known limitations
 
-Experimental third-party port, not an official spruceOS or PPSSPP release. SDL2-specific save-and-quit/pause signal hooks are not yet ported; back up saves and exit using the emulator's normal controls. SDL3 3.4.22 uses the font-atlas fallback instead of SDL3_ttf.
+Experimental third-party port, not an official spruceOS or PPSSPP release. Vulkan on Smart Pro S and OpenGL on the original Smart Pro remain development targets. Original Smart Pro game compatibility is not comprehensively tested. SDL2-specific save-and-quit/pause signal hooks are not yet ported; back up saves and exit using the emulator's normal controls. SDL3 3.4.22 uses the font-atlas fallback instead of SDL3_ttf.
 
 ## Build sources
 
