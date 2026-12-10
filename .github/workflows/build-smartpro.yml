@@ -1,4 +1,4 @@
-name: PPSSPP 2.0 for Smart Pro (direct display test)
+name: PPSSPP 2.0 for Smart Pro (60 Hz frame timing test)
 
 on:
   push:
@@ -42,7 +42,7 @@ jobs:
           cat >> Dockerfile.pvr <<'EOF'
 
           RUN git clone --depth 1 --branch release-3.4.22 https://github.com/libsdl-org/SDL.git /tmp/sdl3 && \
-              sed -i -e 's/mode.w = 1024;/mode.w = 1280;/' -e 's/mode.h = 768;/mode.h = 720;/' /tmp/sdl3/src/video/offscreen/SDL_offscreenvideo.c && \
+              sed -i -e 's/mode.w = 1024;/mode.w = 1280;/' -e 's/mode.h = 768;/mode.h = 720; mode.refresh_rate = 60.0f;/' /tmp/sdl3/src/video/offscreen/SDL_offscreenvideo.c && \
               sed '/CMAKE_INTERPROCEDURAL_OPTIMIZATION/d' /tmp/pvr-toolchain.cmake > /tmp/sdl3-toolchain.cmake && \
               cmake -S /tmp/sdl3 -B /tmp/sdl3-build \
                 -DCMAKE_TOOLCHAIN_FILE=/tmp/sdl3-toolchain.cmake \
@@ -87,6 +87,43 @@ jobs:
           assert s.count(old) == 1
           s = s.replace(old, "Uint32 vulkanMode = mode | SDL_WINDOW_HIDDEN;", 1)
           p.write_text(s)
+          # Guard the offscreen driver's refresh rate used by NativeFrame menu throttling.
+          old = "g_RefreshRate = displayMode->refresh_rate;"
+          assert s.count(old) == 1
+          s = s.replace(old, 'g_RefreshRate = displayMode->refresh_rate > 0.0f ? displayMode->refresh_rate : 60.0f;' + chr(10) + chr(9) + 'fprintf(stderr, "SmartPro display refresh: raw=%f effective=%f Hz' + chr(92) + 'n", displayMode->refresh_rate, g_RefreshRate);', 1)
+          p.write_text(s)
+          p = Path("UI/NativeApp.cpp")
+          s = "#include <cstdio>" + chr(10) + p.read_text()
+          old = "void NativeFrame(GraphicsContext *graphicsContext) {"
+          assert s.count(old) == 1
+          s = s.replace(old, old + chr(10) + '''
+              static unsigned diagnosticFrame = 0;
+              ++diagnosticFrame;
+              auto diagnosticStage = [&](const char *stage) {
+                  if (diagnosticFrame <= 12)
+                      fprintf(stderr, "SmartPro frame %u: %s''' + chr(92) + '''n", diagnosticFrame, stage);
+              };
+              diagnosticStage("enter");
+          ''', 1)
+          start = s.index(old)
+          end = s.index("bool HandleGlobalMessage(", start)
+          part = s[start:end]
+          for statement, label in [
+              ('g_draw->BeginFrame(debugFlags);', 'begin frame'),
+              ('g_screenManager->Update();', 'update screens'),
+              ('renderFlags = g_screenManager->Render([]() {', 'render screens'),
+              ('g_draw->EndFrame();', 'end frame'),
+              ('g_frameTiming.PostSubmit();', 'post submit'),
+              ('g_draw->Present(g_frameTiming.PresentMode());', 'present'),
+              ('graphicsContext->Poll();', 'poll graphics'),
+              ('if (sleepTimeUs > 0)', 'menu throttle'),
+          ]:
+              assert part.count(statement) == 1, statement
+              part = part.replace(statement, 'diagnosticStage("' + label + '");' + chr(10) + chr(9) + statement, 1)
+          old_rate = "float refreshRate = System_GetPropertyFloat(SYSPROP_DISPLAY_REFRESH_RATE);"
+          assert part.count(old_rate) == 1
+          part = part.replace(old_rate, old_rate + chr(10) + chr(9) + "if (!(refreshRate > 0.0f)) refreshRate = 60.0f;", 1)
+          p.write_text(s[:start] + part + s[end:])
           p = Path("SDL/SDLUtil.cpp")
           s = p.read_text()
           old = "SDL_PropertiesID windowProps = SDL_GetWindowProperties(window);"
@@ -142,7 +179,7 @@ jobs:
       - name: Upload compiled emulator and assets
         uses: actions/upload-artifact@v6
         with:
-          name: PPSSPP-2.0-SmartPro-direct-display
+          name: PPSSPP-2.0-SmartPro-60hz
           path: package/
           if-no-files-found: error
           retention-days: 30
