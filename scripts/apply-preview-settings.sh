@@ -2,10 +2,11 @@
 # Run on the handheld, after installing the matching preview binary.
 set -eu
 model="${1:-}"
-case "$model" in
-    SmartPro) backend='3 (VULKAN)' ;;
-    SmartProS) backend='0 (OPENGL)' ;;
-    *) echo "Usage: sh apply-preview-settings.sh SmartPro|SmartProS"; exit 1 ;;
+case "$model:${2:-}" in
+    SmartPro:|SmartPro:vulkan) backend='3 (VULKAN)' ;;
+    SmartProS:|SmartProS:vulkan) backend='3 (VULKAN)' ;;
+    SmartProS:opengl) backend='0 (OPENGL)' ;;
+    *) echo "Usage: sh apply-preview-settings.sh SmartPro [vulkan] or SmartProS [vulkan|opengl]"; exit 1 ;;
 esac
 [ "$(id -u)" = 0 ] || { echo "Run as root on the handheld."; exit 1; }
 root=/mnt/SDCARD
@@ -17,7 +18,7 @@ live="$root/Saves/.config/ppsspp/PSP/SYSTEM/ppsspp-$model.ini"
 if pidof PPSSPPSDL_TrimUI >/dev/null 2>&1 || pidof PPSSPPSDL_SmartProS >/dev/null 2>&1; then
     echo "Exit PPSSPP before running this script."; exit 1
 fi
-backup="$root/PPSSPP-preview2-backup-$(date +%Y%m%d-%H%M%S)-$$"
+backup="$root/PPSSPP-preview3-backup-$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$backup"
 cp -p "$helper" "$backup/ppsspp_functions.sh"
 cp -p "$default" "$backup/default-$model.ini"
