@@ -1,0 +1,81 @@
+name: Publish PPSSPP 2.0 Preview 2
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-preview2.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify setup script and retrieve hardware-tested builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sh -n scripts/apply-preview-settings.sh
+          mkdir -p release
+          gh run download 48591150932 --repo "$GITHUB_REPOSITORY" --name PPSSPP-2.0-SmartProS --dir staging/SmartProS
+          gh run download 48631835154 --repo "$GITHUB_REPOSITORY" --name PPSSPP-2.0-SmartPro-60hz --dir staging/SmartPro
+          for model in SmartProS SmartPro; do
+            cp scripts/apply-preview-settings.sh "staging/$model/"
+            (
+              cd "staging/$model"
+              sha256sum --check SHA256SUMS
+              tar -tzf "PPSSPP-2.0-$model.tar.gz" >/dev/null
+              zip -q "../../release/PPSSPP-2.0-$model.zip" "PPSSPP-2.0-$model.tar.gz" SHA256SUMS apply-preview-settings.sh
+            )
+          done
+          (cd release && sha256sum *.zip > SHA256SUMS)
+      - name: Prepare release notes
+        run: |
+          cat > notes.md <<'EOF'
+          Community preview of native PPSSPP 2.0 for spruceOS. The goal is current PPSSPP and PSP firmware/XMB/UMD movie playback on both TrimUI models until official integration is possible.
+
+          | Device | Hardware-tested backend | Status |
+          | --- | --- | --- |
+          | Smart Pro | Vulkan | Menu, XMB, UMD movie playback and audio reported working |
+          | Smart Pro S | OpenGL ES | Games, XMB, UMD movie playback and audio reported working |
+
+          The original Smart Pro now uses SDL3 offscreen video with Vulkan direct display and a 60 Hz refresh-rate fix. Both models require sufficient POSIX shared memory for XMB/UMD playback on affected installations. A 256 MiB limit fixed the observed SIGBUS crashes on both. The temporary remount is confirmed; persistent launcher workaround was verified after reboot on the S model.
+
+          ### Installation
+          1. Back up Emu/PSP and PSP saves/configuration. Download the matching model ZIP and extract it and its enclosed tar.gz.
+          2. Replace the matching executable and assets in Emu/PSP. Do not mix model binaries.
+          3. Copy the included apply-preview-settings.sh to the SD root, enable SSH, and with PPSSPP closed run as root: sh /mnt/SDCARD/apply-preview-settings.sh SmartPro (or SmartProS).
+          4. The script backs up the launcher and selected model's configuration, sets the recommended movie-playback profile and adds a guarded shared-memory hook. If an earlier manual hook exists, it is retained; verify it covers the device. The new script is syntax-checked but not yet hardware-tested. Alternatively follow the manual instructions in the README.
+          5. Set up firmware 6.61 using the official PPSSPP guide and the README's PC-to-handheld NAND transfer method. Firmware is not included. Restore the normal launcher if you previously installed the diagnostic launcher.
+
+          ### Recommended movie profile
+          Auto PSP clock (0), 1x PSP resolution, no frame skipping, VSync enabled, low latency display disabled, duplicate frames enabled, buffer effects retained. This profile improved video playback on the original Smart Pro; game-specific performance may vary. S model profile is recommended, not independently tested as a full profile.
+
+          ### Limitations
+          OpenGL on original Smart Pro and Vulkan on Smart Pro S are not working in these builds. Original Smart Pro game compatibility is not comprehensively tested. SDL2-specific automatic save/quit and pause signal hooks are not yet ported. Use in-emulator save/exit controls. Uses SDL3 3.4.22 with font-atlas fallback. This is not an official spruceOS or PPSSPP release.
+
+          ### Sources
+          PPSSPP v2.0 (GPL-2.0-or-later): https://github.com/hrydgard/ppsspp/tree/v2.0
+          spruceOS build infrastructure: https://github.com/spruceUI/PPSSPP-spruce
+          SDL3 (zlib license): https://github.com/libsdl-org/SDL/tree/release-3.4.22
+          Smart Pro build source: https://github.com/raustoman-ctrl/PPSSPP-SmartProS/blob/3d8a1a9088fc95738576ff660d25986f14810e76/.github/workflows/build-smartpro.yml
+          Smart Pro S build source: https://github.com/raustoman-ctrl/PPSSPP-SmartProS/blob/023d79f076317c746f5eb7591a5efd499cbc12c7/.github/workflows/build-ppsspp.yml
+          Build logs: https://github.com/raustoman-ctrl/PPSSPP-SmartProS/actions/runs/48631835154 and https://github.com/raustoman-ctrl/PPSSPP-SmartProS/actions/runs/48591150932
+          EOF
+      - name: Publish new preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v2.0-spruce-preview.2
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Preview 2 already exists; refusing to overwrite assets."
+            exit 1
+          fi
+          gh release create "$tag" release/*.zip release/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "PPSSPP 2.0 for spruceOS (Preview 2)" --notes-file notes.md --prerelease
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,isPrerelease,assets
