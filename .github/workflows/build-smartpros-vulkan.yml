@@ -1,0 +1,180 @@
+name: PPSSPP 2.0 Smart Pro S (experimental Vulkan direct display)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-smartpros-vulkan.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out official SpruceOS build infrastructure
+        uses: actions/checkout@v5
+        with:
+          repository: spruceUI/PPSSPP-spruce
+          ref: main
+          persist-credentials: false
+
+      - name: Record build source
+        run: git rev-parse HEAD
+
+      - name: Download official Smart Pro S SDK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p toolchains/smartpro_s
+          gh release download sdk-toolchains \
+            --repo spruceUI/PPSSPP-spruce \
+            --pattern sdk_tg5050_linux_v1.0.0.tgz \
+            --dir toolchains/smartpro_s
+
+      - name: Adapt SpruceOS builder for SDL3
+        run: |
+          # SDL3 uses a different API from the SDK's SDL2. Cross-compile it into the vendor sysroot.
+          cat >> Dockerfile.tsps <<'EOF'
+
+          RUN git clone --depth 1 --branch release-3.4.22 https://github.com/libsdl-org/SDL.git /tmp/sdl3 && \
+              sed -i -e 's/mode.w = 1024;/mode.w = 1280;/' -e 's/mode.h = 768;/mode.h = 720; mode.refresh_rate = 60.0f;/' /tmp/sdl3/src/video/offscreen/SDL_offscreenvideo.c && \
+              sed '/CMAKE_INTERPROCEDURAL_OPTIMIZATION/d' /tmp/tsps-toolchain.cmake > /tmp/sdl3-toolchain.cmake && \
+              cmake -S /tmp/sdl3 -B /tmp/sdl3-build \
+                -DCMAKE_TOOLCHAIN_FILE=/tmp/sdl3-toolchain.cmake \
+                -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
+                -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_INSTALL=ON -DSDL_INSTALL_CPACK=OFF \
+                -DSDL_X11=OFF -DSDL_WAYLAND=OFF -DSDL_KMSDRM=ON -DSDL_UNIX_CONSOLE_BUILD=ON \
+                -DSDL_OPENGL=OFF -DSDL_OPENGLES=ON -DSDL_VULKAN=ON \
+                -DSDL_ALSA=ON -DSDL_PULSEAUDIO=OFF -DSDL_PIPEWIRE=OFF -DSDL_JACK=OFF \
+                -DSDL_RPI=OFF -DSDL_ROCKCHIP=OFF -DSDL_HIDAPI_LIBUSB=OFF && \
+              cmake --build /tmp/sdl3-build -j4 && \
+              DESTDIR=/opt/tsps-sdk/aarch64-buildroot-linux-gnu/sysroot cmake --install /tmp/sdl3-build && \
+              test -f /opt/tsps-sdk/aarch64-buildroot-linux-gnu/sysroot/usr/lib/cmake/SDL3/SDL3Config.cmake && \
+              test -f /opt/tsps-sdk/aarch64-buildroot-linux-gnu/sysroot/usr/lib/libSDL3.a && \
+              rm -rf /tmp/sdl3 /tmp/sdl3-build
+          EOF
+
+          # PPSSPP already has a font-atlas fallback for builds without SDL3_ttf.
+          # Temporarily use that fallback on this handheld rather than link host libraries.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build-tsps.sh")
+          s = p.read_text()
+          anchor = "cd ppsspp\n"
+          assert anchor in s
+          patch = """python3 - <<'PATCH'
+          from pathlib import Path
+          p = Path("CMakeLists.txt")
+          s = p.read_text()
+          old = "if(SDL_LIB_TARGET AND NOT USE_LIBNX AND NOT MACOSX)"
+          assert old in s
+          p.write_text(s.replace(old, "if(FALSE) # Experimental TSPS font-atlas fallback", 1))
+          # Experimental S Vulkan-only path: bypass SDL KMSDRM window ownership.
+          p = Path("SDL/SDLMain.cpp")
+          s = p.read_text()
+          old = "bool joystick_enabled = true;"
+          assert s.count(old) == 1
+          s = s.replace(old, 'SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "offscreen", SDL_HINT_OVERRIDE);\\n\\t' + old, 1)
+          old = "int fallbackGPUBackend = -1;"
+          assert s.count(old) == 1
+          s = s.replace(old, "g_Config.iGPUBackend = (int)GPUBackend::VULKAN;\\n\\t" + old, 1)
+          old = "Uint32 vulkanMode = mode | SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN;"
+          assert s.count(old) == 1
+          s = s.replace(old, "Uint32 vulkanMode = mode | SDL_WINDOW_HIDDEN;", 1)
+          p.write_text(s)
+          # Guard the offscreen driver's refresh rate used by NativeFrame menu throttling.
+          old = "g_RefreshRate = displayMode->refresh_rate;"
+          assert s.count(old) == 1
+          s = s.replace(old, 'g_RefreshRate = displayMode->refresh_rate > 0.0f ? displayMode->refresh_rate : 60.0f;' + chr(10) + chr(9) + 'fprintf(stderr, "SmartProS Vulkan display refresh: raw=%f effective=%f Hz' + chr(92) + 'n", displayMode->refresh_rate, g_RefreshRate);', 1)
+          p.write_text(s)
+          p = Path("UI/NativeApp.cpp")
+          s = "#include <cstdio>" + chr(10) + p.read_text()
+          old = "void NativeFrame(GraphicsContext *graphicsContext) {"
+          assert s.count(old) == 1
+          s = s.replace(old, old + chr(10) + '''
+              static unsigned diagnosticFrame = 0;
+              ++diagnosticFrame;
+              auto diagnosticStage = [&](const char *stage) {
+                  if (diagnosticFrame <= 12)
+                      fprintf(stderr, "SmartProS Vulkan frame %u: %s''' + chr(92) + '''n", diagnosticFrame, stage);
+              };
+              diagnosticStage("enter");
+          ''', 1)
+          start = s.index(old)
+          end = s.index("bool HandleGlobalMessage(", start)
+          part = s[start:end]
+          for statement, label in [
+              ('g_draw->BeginFrame(debugFlags);', 'begin frame'),
+              ('g_screenManager->Update();', 'update screens'),
+              ('renderFlags = g_screenManager->Render([]() {', 'render screens'),
+              ('g_draw->EndFrame();', 'end frame'),
+              ('g_frameTiming.PostSubmit();', 'post submit'),
+              ('g_draw->Present(g_frameTiming.PresentMode());', 'present'),
+              ('graphicsContext->Poll();', 'poll graphics'),
+              ('if (sleepTimeUs > 0)', 'menu throttle'),
+          ]:
+              assert part.count(statement) == 1, statement
+              part = part.replace(statement, 'diagnosticStage("' + label + '");' + chr(10) + chr(9) + statement, 1)
+          old_rate = "float refreshRate = System_GetPropertyFloat(SYSPROP_DISPLAY_REFRESH_RATE);"
+          assert part.count(old_rate) == 1
+          part = part.replace(old_rate, old_rate + chr(10) + chr(9) + "if (!(refreshRate > 0.0f)) refreshRate = 60.0f;", 1)
+          p.write_text(s[:start] + part + s[end:])
+          p = Path("SDL/SDLUtil.cpp")
+          s = p.read_text()
+          old = "SDL_PropertiesID windowProps = SDL_GetWindowProperties(window);"
+          assert s.count(old) == 1
+          s = s.replace(old, '''#if defined(VK_USE_PLATFORM_DISPLAY_KHR)
+          	if (SDL_GetCurrentVideoDriver() && SDL_strcmp(SDL_GetCurrentVideoDriver(), "offscreen") == 0) {
+          		desc->winsys = WINDOWSYSTEM_DISPLAY;
+          		desc->data1 = nullptr;
+          		desc->data2 = nullptr;
+          		return true;
+          	}
+          #endif
+          	''' + old, 1)
+          p.write_text(s)
+          PATCH
+          """
+          p.write_text(s.replace(anchor, anchor + "\n" + patch, 1))
+          PY
+          sed -i 's/SDL_CONTROLLER_BUTTON_GUIDE/SDL_GAMEPAD_BUTTON_GUIDE/g' patches/common/remap-pause-menu.py
+          # SDL3 replaces SDL_ShowCursor(SDL_DISABLE) with SDL_HideCursor().
+          sed -i 's/SDL_ShowCursor(SDL_DISABLE)/SDL_HideCursor()/g' patches/common/hide-cursor.py
+          # These SDL2-specific signal hooks need a separate port to the SDL3 event loop.
+          rm -f patches/common/sigusr1-save-and-quit.py patches/common/sigusr2-toggle-pause-menu.py patches/common/fullscreen.py
+
+      - name: Build cross-compiler image
+        run: docker build -f Dockerfile.tsps -t ppsspp-tsps-builder .
+
+      - name: Compile PPSSPP v2.0
+        run: |
+          mkdir -p output ccache
+          docker run --rm \
+            -e PPSSPP_VERSION=v2.0 \
+            -v "$PWD/output:/output" \
+            -v "$PWD/ccache:/ccache" \
+            ppsspp-tsps-builder
+
+      - name: Verify and package
+        run: |
+          test -s output/PPSSPPSDL_SmartProS
+          test -d output/assets
+          file output/PPSSPPSDL_SmartProS
+          readelf -h output/PPSSPPSDL_SmartProS
+          readelf -h output/PPSSPPSDL_SmartProS | grep -q AArch64
+          sudo chmod -R a+rX output
+          mkdir -p package
+          tar -C output -czf package/PPSSPP-2.0-SmartProS.tar.gz PPSSPPSDL_SmartProS assets
+          (cd package && sha256sum PPSSPP-2.0-SmartProS.tar.gz > SHA256SUMS)
+
+      - name: Upload compiled emulator and assets
+        uses: actions/upload-artifact@v6
+        with:
+          name: PPSSPP-2.0-SmartProS-vulkan-experimental
+          path: package/
+          if-no-files-found: error
+          retention-days: 30
