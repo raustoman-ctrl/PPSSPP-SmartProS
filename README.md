@@ -113,6 +113,28 @@ Do not reinstall firmware or delete NAND solely because of this crash. If the fi
 
 Experimental third-party port, not an official spruceOS or PPSSPP release. OpenGL on the original Smart Pro remains a development target. Both models have working Vulkan builds. Original Smart Pro game compatibility is not comprehensively tested. SDL2-specific save-and-quit/pause signal hooks are not yet ported; back up saves and exit using the emulator's normal controls. SDL3 3.4.22 uses the font-atlas fallback instead of SDL3_ttf.
 
+## Community performance work and credits
+
+Thanks to [Mahtab Uddin (mahtabctg)](https://gitlab.com/mahtabctg) for his [TG5050 Clean SD Setup](https://gitlab.com/mahtabctg/tsps_tg5050_sd). His project documents a custom PPSSPP GE-thread build and a [performance launcher](https://gitlab.com/mahtabctg/tsps_tg5050_sd/-/blob/main/SD-Card/Emus/PPSSPP/ppsspp_runner.py) that limits the emulator to CPU cores 4–7 in performance mode.
+
+We have independently adapted that CPU-affinity idea for spruceOS in an optional [experimental performance script](scripts/enable-performance.sh). The existing PPSSPP 2.0 executable is unchanged. The script only affects Smart Pro S, intersects the target CPU mask with the launcher's allowed CPUs, falls back to ordinary scheduling if needed, and does not modify CPU/GPU clocks, fan settings, graphics drivers, firmware, controller mappings or saves. It is not yet hardware-tested and the performance benefit is not established.
+
+To try it, download the script to the SD root, exit PPSSPP, and run as root over SSH:
+
+```sh
+sh /mnt/SDCARD/enable-performance.sh enable
+```
+
+Launch PPSSPP normally. Compare the same game and settings before and after. To return to normal scheduling:
+
+```sh
+sh /mnt/SDCARD/enable-performance.sh disable
+```
+
+A timestamped backup of the original launcher is created on installation. Restore it to remove the hook entirely. The script expects the spruceOS 4.7.x launcher layout and may need reinstalling after an OS update.
+
+**Not yet integrated:** the separate graphics-emulation (GE) thread, custom GPU drivers, or the original project's CPU/GPU frequency profiles. We have not located the corresponding GE implementation source and will need to identify its original author and license before porting it to PPSSPP 2.0. No older PPSSPP executable or proprietary driver from that SD package has been redistributed.
+
 ## Build sources
 
 - [PPSSPP v2.0](https://github.com/hrydgard/ppsspp/tree/v2.0)
