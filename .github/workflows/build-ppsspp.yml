@@ -77,6 +77,8 @@ jobs:
           p.write_text(s.replace(anchor, anchor + "\n" + patch, 1))
           PY
           sed -i 's/SDL_CONTROLLER_BUTTON_GUIDE/SDL_GAMEPAD_BUTTON_GUIDE/g' patches/common/remap-pause-menu.py
+          # SDL3 replaces SDL_ShowCursor(SDL_DISABLE) with SDL_HideCursor().
+          sed -i 's/SDL_ShowCursor(SDL_DISABLE)/SDL_HideCursor()/g' patches/common/hide-cursor.py
           # These SDL2-specific signal hooks need a separate port to the SDL3 event loop.
           rm -f patches/common/sigusr1-save-and-quit.py patches/common/sigusr2-toggle-pause-menu.py patches/common/fullscreen.py
 
