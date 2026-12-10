@@ -49,7 +49,7 @@ HOOK
     awk -v hook="$tmp/hook" '
     /^run_ppsspp\(\) \{/ {while ((getline line < hook)>0) print line; close(hook)}
     /LD_PRELOAD=.*"\$PPSSPPSDL"/ {
-        sub(/"\$PPSSPPSDL"/, "ppsspp_preview_perf_exec \"\$PPSSPPSDL\"")
+        sub(/"\$PPSSPPSDL"/, "ppsspp_preview_perf_exec \"$PPSSPPSDL\"")
         n++
     }
     {print}
